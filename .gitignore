@@ -1,0 +1,6 @@
+.tmp/
+artifacts/
+code/node_modules/
+code/cloud-out/
+inputs/*.zip
+__pycache__/

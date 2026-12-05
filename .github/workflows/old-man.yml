@@ -1,0 +1,266 @@
+name: The Old Man Who Sold an Extra Day of Life
+
+on:
+  workflow_dispatch:
+    inputs:
+      quality:
+        description: Contact sheet and motion samples, or full HD release
+        type: choice
+        options: [preview, final]
+        default: preview
+      source_run:
+        description: Optional run ID containing this episode's completed HD shards
+        type: string
+        required: false
+      rerender_parts:
+        description: Optional shard IDs to replace when reusing source_run, e.g. 02,05
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.quality }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+    working-directory: code
+
+jobs:
+  prepare:
+    name: Validate sources and bundle Remotion once
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      render_needed: ${{ steps.plan.outputs.render_needed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: code/package-lock.json
+      - run: npm ci
+      - name: Validate exact script, word timeline and composition
+        run: |
+          set -o pipefail
+          mkdir -p cloud-out
+          npm run gates 2>&1 | tee cloud-out/gates.log
+      - name: Plan preview samples or inclusive final shard ranges
+        id: plan
+        env:
+          QUALITY: ${{ inputs.quality }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          RERENDER_PARTS: ${{ inputs.rerender_parts }}
+        run: python cloud/qa.py plan "$QUALITY" "$SOURCE_RUN" "$RERENDER_PARTS" >> "$GITHUB_OUTPUT"
+      - name: Bundle the episode
+        if: steps.plan.outputs.render_needed == 'true'
+        run: |
+          public_dir=public
+          if [[ ! -d "$public_dir" ]]; then
+            public_dir=cloud-out/public
+            mkdir -p "$public_dir"
+          fi
+          npx remotion bundle src/index.ts --public-dir="$public_dir" --out-dir=cloud-out/site
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.render_needed == 'true'
+        with:
+          name: old-man-bundle
+          path: code/cloud-out/site/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: old-man-gates
+          path: code/cloud-out/gates.log
+          if-no-files-found: warn
+
+  preview:
+    name: Render scene stills and short motion samples
+    needs: prepare
+    if: inputs.quality == 'preview'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: code/package-lock.json
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: old-man-bundle
+          path: code/cloud-out/site
+      - name: Render samples against the shared bundle
+        run: |
+          mkdir -p cloud-out/sample/{stills,clips}
+          python -m http.server 8080 --bind 127.0.0.1 --directory cloud-out/site > cloud-out/site.log 2>&1 &
+          curl --retry 8 --retry-connrefused -fsS http://127.0.0.1:8080/ -o /dev/null
+          frames="$(python cloud/qa.py frames)"
+          npx remotion render http://127.0.0.1:8080/ OldManPreview cloud-out/sample/stills/ \
+            --frames="$frames" --sequence --image-format=png --concurrency=2 \
+            --gl=swangle --timeout=120000 --log=warn
+          python cloud/qa.py motion > cloud-out/sample/motion.tsv
+          while IFS=$'\t' read -r id start end; do
+            npx remotion render http://127.0.0.1:8080/ OldManPreview "cloud-out/sample/clips/$id.mp4" \
+              --frames="$start-$end" --muted --codec=h264 --concurrency=2 \
+              --gl=swangle --timeout=120000 --log=warn
+          done < cloud-out/sample/motion.tsv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: old-man-preview-renders
+          path: code/cloud-out/sample/
+          if-no-files-found: error
+          retention-days: 5
+
+  render:
+    name: Render shard ${{ matrix.part }} · frames ${{ matrix.start }}–${{ matrix.end }}
+    needs: prepare
+    if: inputs.quality == 'final' && needs.prepare.outputs.render_needed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: code/package-lock.json
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: old-man-bundle
+          path: code/cloud-out/site
+      - name: Render this consecutive frame range
+        env:
+          PART: ${{ matrix.part }}
+          START: ${{ matrix.start }}
+          END: ${{ matrix.end }}
+        run: |
+          mkdir -p cloud-out/part
+          python -m http.server 8080 --bind 127.0.0.1 --directory cloud-out/site > cloud-out/site.log 2>&1 &
+          curl --retry 8 --retry-connrefused -fsS http://127.0.0.1:8080/ -o /dev/null
+          npx remotion render http://127.0.0.1:8080/ OldMan "cloud-out/part/$PART.mp4" \
+            --frames="$START-$END" --muted --codec=h264 --crf=17 --concurrency=2 \
+            --gl=swangle --timeout=120000 --log=warn
+          python cloud/qa.py stamp "$PART" "$START" "$END" "$GITHUB_SHA" "cloud-out/part/$PART.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: old-man-shard-${{ matrix.part }}
+          path: code/cloud-out/part/
+          if-no-files-found: error
+          retention-days: 30
+
+  audio:
+    name: Mix narration, music and sound effects
+    needs: [prepare, preview, render]
+    if: >-
+      ${{ !cancelled() && needs.prepare.result == 'success'
+        && ((inputs.quality == 'preview' && needs.preview.result == 'success')
+         || (inputs.quality == 'final' && (needs.prepare.outputs.render_needed == 'false'
+             || needs.render.result == 'success'))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install FFmpeg and verify ffprobe
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+      - name: Produce the mix and separate audio tracks
+        run: |
+          python audio/mix.py cloud-out/audio
+          test -s cloud-out/audio/mix.wav
+      - uses: actions/upload-artifact@v4
+        with:
+          name: old-man-audio
+          path: code/cloud-out/audio/
+          if-no-files-found: error
+          retention-days: 30
+
+  delivery:
+    name: Assemble and verify ${{ inputs.quality }}
+    needs: audio
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FFmpeg and verify ffprobe
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: old-man-audio
+          path: code/cloud-out/audio
+      - uses: actions/download-artifact@v4
+        if: inputs.quality == 'preview'
+        with:
+          name: old-man-preview-renders
+          path: code/cloud-out/sample
+      - uses: actions/download-artifact@v4
+        if: inputs.quality == 'final' && inputs.source_run != ''
+        with:
+          pattern: old-man-shard-*
+          merge-multiple: true
+          path: code/cloud-out/source-parts
+          run-id: ${{ inputs.source_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: inputs.quality == 'final' && (inputs.source_run == '' || inputs.rerender_parts != '')
+        with:
+          pattern: old-man-shard-*
+          merge-multiple: true
+          path: code/cloud-out/fresh-parts
+      - name: Build the preview package and verify encoded clips
+        if: inputs.quality == 'preview'
+        run: python cloud/qa.py preview
+      - name: Join verified shards, mux AAC and verify the final MP4
+        if: inputs.quality == 'final'
+        env:
+          SOURCE_RUN: ${{ inputs.source_run }}
+          RERENDER_PARTS: ${{ inputs.rerender_parts }}
+        run: python cloud/qa.py final "$SOURCE_RUN" "$RERENDER_PARTS"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: old-man-${{ inputs.quality }}-qa
+          path: code/cloud-out/qa/
+          if-no-files-found: warn
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        id: media
+        with:
+          name: old-man-${{ inputs.quality }}
+          path: code/cloud-out/delivery/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Link the download
+        env:
+          ARTIFACT: ${{ steps.media.outputs.artifact-url }}
+          QUALITY: ${{ inputs.quality }}
+        run: echo "[Download $QUALITY]($ARTIFACT)" >> "$GITHUB_STEP_SUMMARY"
