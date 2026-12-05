@@ -201,6 +201,7 @@ jobs:
   delivery:
     name: Assemble and verify ${{ inputs.quality }}
     needs: audio
+    if: ${{ !cancelled() && needs.audio.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
