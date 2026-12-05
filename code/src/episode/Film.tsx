@@ -2,7 +2,7 @@ import {ThreeCanvas} from '@remotion/three';
 import {useThree} from '@react-three/fiber';
 import {AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig} from 'remotion';
 import {Vector3} from 'three';
-import {Character, handPoint, type ActName, type PersonP} from '../engine/chars/rig';
+import {Character, CHARACTER_LAYER, handPoint, type ActName, type PersonP} from '../engine/chars/rig';
 import {CashBox, Coin, FundMarker, GiftLight, SalesTable, Suitcase, Watch} from './Props';
 import {Sets} from './Sets';
 import timeline from './timeline-estimated.json';
@@ -283,6 +283,7 @@ function World({frame, width, height}: {frame: number; width: number; height: nu
 
 function Camera({position, target}: {position: Point; target: Point}) {
   const camera = useThree((state) => state.camera);
+  camera.layers.enable(CHARACTER_LAYER);
   camera.position.set(...position);
   camera.lookAt(...target);
   camera.updateMatrixWorld();

@@ -578,7 +578,7 @@ export function computePose(c: PersonP, f: number, view: View, dir: number, cam?
 const SEAT_HIP = 0.5;
 
 // ---------- rendering ----------
-const NOINK = 3;
+export const CHARACTER_LAYER = 3;
 const unit = new THREE.PlaneGeometry(1, 1);
 const blobGeo = new THREE.CircleGeometry(1, 28);
 const blobMat = new THREE.MeshBasicMaterial({color: '#000', transparent: true, opacity: 0.26, depthWrite: false});
@@ -615,8 +615,8 @@ function mat(p: PartTex, far = false, op?: number) {
 const Part: React.FC<{p: PartTex; x?: number; y?: number; z?: number; sx?: number; sy?: number; far?: boolean; op?: number; rot?: number}> = ({p, x = 0, y = 0, z = 0, sx = 1, sy = 1, far, op, rot = 0}) => {
   if (op !== undefined && op <= 0.04) return null;
   const px = (p.w / 2 - p.ax) * sx, py = (p.ay - p.h / 2) * sy, ro = ++RO.n + (op !== undefined ? 5000 : 0), go = RO.g;
-  if (!rot) return <mesh geometry={unit} material={mat(p, far, op)} position={[px + x, py + y, z]} scale={[p.w * sx, p.h * sy, 1]} layers={NOINK} renderOrder={ro} />;
-  return <group renderOrder={go} position={[x, y, z]} rotation={[0, 0, rot]}><mesh geometry={unit} material={mat(p, far, op)} position={[px, py, 0]} scale={[p.w * sx, p.h * sy, 1]} layers={NOINK} renderOrder={ro} /></group>;
+  if (!rot) return <mesh geometry={unit} material={mat(p, far, op)} position={[px + x, py + y, z]} scale={[p.w * sx, p.h * sy, 1]} layers={CHARACTER_LAYER} renderOrder={ro} />;
+  return <group renderOrder={go} position={[x, y, z]} rotation={[0, 0, rot]}><mesh geometry={unit} material={mat(p, far, op)} position={[px, py, 0]} scale={[p.w * sx, p.h * sy, 1]} layers={CHARACTER_LAYER} renderOrder={ro} /></group>;
 };
 const IF: React.FC<{t: InkFill; sy?: number; far?: boolean; z?: number}> = ({t, sy = 1, far, z = 0}) => <><Part p={t.ink} sy={sy} far={far} z={z} /><Part p={t.fill} sy={sy} far={far} z={z + 0.0015} /></>;
 
