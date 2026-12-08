@@ -17,7 +17,7 @@ for (let frame = 0; frame < timeline.frameCount; frame++) {
   camera.fov = shot.fov;
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
-  const object = shot.detail === 'coin' ? new Vector3(-.20, 1.01, .43) : new Vector3(.33, 1.13, .61);
+  const object = shot.detail === 'coin' ? new Vector3(-.20, 1.01, .43) : new Vector3(.34, 1.08, .38);
   object.project(camera);
   assert(Math.abs(object.x) < .76 && Math.abs(object.y) < .76, `Lost ${shot.detail} at frame ${frame}`);
 }

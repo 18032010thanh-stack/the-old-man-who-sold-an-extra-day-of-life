@@ -115,21 +115,22 @@ function World({frame, width, height}: {frame: number; width: number; height: nu
       cash = cashOnTable;
       suitcase = [-.16, .91, .24];
       opening = 1.91;
-      old.reach = frame < turnWatch - 10 ? [.02, .95, .36] : watchPoint;
-      stagePerson(old, 'reach', 'neutral', [-.49, 0, .12]);
       const wristRaised = frame >= turnWatch - 18;
       rich.reach = [.34, 1.14, .57];
       rich.swapArms = true;
       stagePerson(rich, wristRaised ? 'reach' : 'handOut', 'surprised', [.48, 0, .33], wristRaised ? turnWatch - 23 : scene.startFrame);
       rich.gaze = watchPoint;
       rich.beats = [[turnWatch + 29, 'gasp']];
+      const wrist = handPoint(rich, frame, cameraVector, 'R', 'hand');
+      const strapped: Point = [wrist[0] - .014, wrist[1] - .024, wrist[2] + .055];
+      old.reach = wristRaised ? strapped : [.02, .95, .36];
+      stagePerson(old, 'reach', 'neutral', detail === 'watch' ? [-.03, 0, .48] : [-.49, 0, .12]);
       old.gaze = watchPoint;
       const hand = handPoint(old, frame, cameraVector, 'R');
       coin = mix([-.055, .99, .39], hand, ease((frame - revealCoin) / 10));
       if (frame >= turnWatch - 14) {
         coin = undefined;
-        const wrist = handPoint(rich, frame, cameraVector, 'R', 'hand');
-        watch = [.63 * watchPoint[0] + .37 * wrist[0], .64 * watchPoint[1] + .36 * wrist[1], wrist[2] + .045];
+        watch = strapped;
         dial = ease((frame - turnWatch + 2) / 32) * 2 * Math.PI;
       }
       break;

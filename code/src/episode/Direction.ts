@@ -98,7 +98,7 @@ export function direction(frame: number) {
   if (scene.id === 'watch' && frame >= watchTurn - 11 && frame < watchTurn + 34) {
     const close = ease((frame - watchTurn + 11) / 45);
     return {scene, place: take.place, captionY: 78, detail: 'watch' as const,
-      ...view([.41, 1.39, 2.00 - close * .17], [.33, 1.13, .61], 26)};
+      ...view([.41, 1.34, 2.00 - close * .17], [.34, 1.08, .38], 25)};
   }
   if (scene.id === 'offer' && frame < 26) {
     return {scene, place: take.place, captionY: 76, detail: 'coin' as const,
