@@ -22,6 +22,8 @@ FPS = 30
 FRAMES = 1800
 PREVIEW_SIZE = (540, 960)
 FINAL_SIZE = (1080, 1920)
+STRIP_STEP = 2
+CUT_RADIUS = 8
 
 
 def need(condition, message):
@@ -57,11 +59,38 @@ def timeline():
                      f"Invalid review frame for {entry['id']}: {review}")
     reviews = [scene["reviewFrame"] for scene in data["scenes"]]
     need(len(set(reviews)) == len(reviews), "Review frames must be unique.")
+    starts = [scene["startFrame"] for scene in data["scenes"]]
+    ends = [scene["endFrame"] for scene in data["scenes"]]
+    need(starts == [0, *ends[:-1]] and ends[-1] == FRAMES,
+         "Scene ranges must cover the timeline in order, without gaps or overlaps.")
     return data
 
 
 def checkpoints(data):
     return sorted((item["reviewFrame"], item["id"]) for item in data["scenes"])
+
+
+def cut_strips(data):
+    scenes = data["scenes"]
+    for index, (outgoing, incoming) in enumerate(zip(scenes, scenes[1:]), start=1):
+        cut = incoming["startFrame"]
+        frames = set(range(max(outgoing["startFrame"], cut - CUT_RADIUS),
+                           min(incoming["endFrame"], cut + CUT_RADIUS + 1), STRIP_STEP))
+        frames.update((cut - 1, cut))
+        name = f"cut-{index:02}-{outgoing['id']}-to-{incoming['id']}"
+        yield name, [(frame, "before" if frame < cut else "after") for frame in sorted(frames)]
+
+
+def motion_strips(data):
+    for clip in data["motion"]:
+        start, end = clip["startFrame"], clip["endFrame"]
+        frames = sorted({*range(start, end, STRIP_STEP), end - 1})
+        yield clip, [(frame, f"f{frame:04}") for frame in frames]
+
+
+def preview_frames(data):
+    return sorted({frame for frame, _label in checkpoints(data)} |
+                  {frame for _name, points in cut_strips(data) for frame, _label in points})
 
 
 def shards():
@@ -133,20 +162,21 @@ def check_encoded(path, size, count, *, final):
         probe = validate_streams(path, size, count, audio=True)
         write_json(QA / f"{path.stem}-ffprobe.json", probe)
         decoded = run("ffmpeg", "-hide_banner", "-nostats", "-xerror", "-i", path,
-                      "-vf", "blackdetect=d=0.001:pix_th=0.10:pic_th=0.98",
+                      "-vf", "blackdetect=d=0.001:pix_th=0.10:pic_th=0.98,blackframe=amount=98:threshold=32",
                       "-af", "ebur128=peak=true:framelog=verbose", "-f", "null", "-",
                       capture=True).stderr
         (QA / f"{path.stem}-ffmpeg.log").write_text(decoded, encoding="utf-8")
         black = re.findall(r"black_start:[^\r\n]+", decoded)
+        black_frames = [int(frame) for frame in re.findall(r"\bframe:(\d+) pblack:", decoded)]
         loudness = float(re.findall(r"I:\s+(-?[\d.]+) LUFS", decoded)[-1])
         peaks = re.findall(r"Peak:\s+(-?[\d.]+|-inf) dBFS", decoded)
         true_peak = None if peaks[-1] == "-inf" else float(peaks[-1])
         result.update(
             timing="ESTIMATED", frames=count, fps=FPS, width=size[0], height=size[1],
             duration=count / FPS, loudness_lufs=loudness, true_peak_dbtp=true_peak,
-            black_intervals=black,
+            black_intervals=black, black_frames=black_frames,
         )
-        need(not black, f"{path.name} contains black frames.")
+        need(not black and not black_frames, f"{path.name} contains black frames.")
         need(true_peak is None or true_peak <= -1, f"{path.name} exceeds -1 dBTP after AAC encoding.")
         if final:
             need(-15 <= loudness <= -13, f"{path.name} expected loudness between -15 and -13 LUFS.")
@@ -178,38 +208,71 @@ def mux(picture_args, output, *, start=0, duration=None):
         *metadata_args(), "-movflags", "+faststart", output)
 
 
-def write_contact_sheet(output, points, input_args):
+def write_contact_sheet(output, points, images, *, columns=4):
     work = OUT / "sheet-work" / output.stem
     work.mkdir(parents=True, exist_ok=True)
     for index, (frame, scene) in enumerate(points):
-        label = f"{frame / FPS:05.2f}s {scene}"
+        label = f"{frame / FPS:06.3f}s {scene}".rstrip()
         filters = (f"scale=180:320:flags=lanczos,drawtext=fontfile={FONT}:text='{label}':"
                    "fontsize=10:fontcolor=white:box=1:boxcolor=black@0.85:boxborderw=3:x=4:y=h-th-6")
-        run("ffmpeg", "-v", "error", "-y", *input_args(index, frame), "-filter_threads", "1",
+        run("ffmpeg", "-v", "error", "-y", "-threads", "1", "-i", images[frame], "-filter_threads", "1",
             "-vf", filters, "-frames:v", "1", "-threads", "1", "-update", "1",
             work / f"{index:03}.png")
-    cols = min(4, len(points))
+    cols = min(columns, len(points))
     rows = ceil(len(points) / cols)
     run("ffmpeg", "-v", "error", "-y", "-framerate", "1", "-i", work / "%03d.png",
         "-filter_threads", "1", "-vf", f"tile={cols}x{rows}:padding=7:margin=8:color=0x182029",
         "-frames:v", "1", "-threads", "1", "-update", "1", output)
 
 
+def extract_stills(path, points, *, start=0):
+    frames = sorted({frame for frame, _label in points})
+    work = OUT / "extracted" / path.stem
+    work.mkdir(parents=True, exist_ok=True)
+    selection = "+".join(f"eq(n,{frame - start})" for frame in frames)
+    run("ffmpeg", "-v", "error", "-y", "-threads", "2", "-i", path,
+        "-filter_threads", "1", "-an", "-vf", f"select='{selection}',scale=180:320:flags=lanczos",
+        "-fps_mode", "passthrough", "-frames:v", len(frames), "-threads", "1",
+        "-start_number", "0", work / "%04d.png")
+    need(all((work / f"{index:04}.png").is_file() for index in range(len(frames))),
+         f"Failed to extract {len(frames)} review frames from {path.name}.")
+    return {frame: work / f"{index:04}.png" for index, frame in enumerate(frames)}
+
+
+def review_index(sheets):
+    write_json(QA / "review-index.json", {
+        "fps": FPS,
+        "sheets": {
+            name: [{"frame": frame, "seconds": frame / FPS, "label": label} for frame, label in points]
+            for name, points in sheets.items()
+        },
+    })
+
+
 def preview(data):
     sample = OUT / "sample"
     images = sorted((sample / "stills").glob("element-*.png"), key=lambda path: int(path.stem.split("-")[-1]))
-    points = checkpoints(data)
-    need(len(images) == len(points),
-         f"Expected {len(points)} rendered preview stills, received {len(images)}.")
-    write_contact_sheet(DELIVERY / "contact-sheet.png", points,
-                        lambda index, _frame: ["-i", images[index]])
-    for clip in data["motion"]:
+    frames = preview_frames(data)
+    need(len(images) == len(frames),
+         f"Expected {len(frames)} rendered preview stills, received {len(images)}.")
+    stills = dict(zip(frames, images))
+    sheets = {"contact-sheet.png": checkpoints(data)}
+    write_contact_sheet(DELIVERY / "contact-sheet.png", sheets["contact-sheet.png"], stills)
+    for name, points in cut_strips(data):
+        sheet = f"{name}.png"
+        sheets[sheet] = points
+        write_contact_sheet(QA / sheet, points, stills, columns=5)
+    for clip, points in motion_strips(data):
         start = clip["startFrame"]
         count = clip["endFrame"] - start
         name = f"{clip['id']}.mp4"
         path = DELIVERY / name
         mux(["-i", sample / "clips" / name], path, start=start / FPS, duration=count / FPS)
         check_encoded(path, PREVIEW_SIZE, count, final=False)
+        sheet = f"motion-{clip['id']}.png"
+        sheets[sheet] = points
+        write_contact_sheet(QA / sheet, points, extract_stills(path, points, start=start), columns=6)
+    review_index(sheets)
     copy_sidecars()
 
 
@@ -235,12 +298,18 @@ def final(data, source_run, rerender):
     output = DELIVERY / "The-Old-Man-Who-Sold-An-Extra-Day-of-Life.mp4"
     mux(["-f", "concat", "-safe", "0", "-i", concat], output)
     check_encoded(output, FINAL_SIZE, FRAMES, final=True)
-    for name, points in (
-        ("contact-sheet-scenes.png", checkpoints(data)),
-        ("contact-sheet-sequence.png", [(frame, "") for frame in range(0, FRAMES, 2 * FPS)]),
-    ):
-        write_contact_sheet(QA / name, points,
-                            lambda _index, frame: ["-ss", f"{frame / FPS:.9f}", "-i", output])
+    sheets = {"contact-sheet-scenes.png": (4, checkpoints(data))}
+    for second in range(0, FRAMES // FPS, 10):
+        points = [((quarter * FPS + 2) // 4, "") for quarter in range(second * 4, (second + 10) * 4)]
+        sheets[f"contact-sheet-sequence-{second:02}s.png"] = (6, points)
+    for name, points in cut_strips(data):
+        sheets[f"{name}.png"] = (5, points)
+    for clip, points in motion_strips(data):
+        sheets[f"motion-{clip['id']}.png"] = (6, points)
+    images = extract_stills(output, [point for _columns, points in sheets.values() for point in points])
+    for name, (columns, points) in sheets.items():
+        write_contact_sheet(QA / name, points, images, columns=columns)
+    review_index({name: points for name, (_columns, points) in sheets.items()})
     copy_sidecars()
 
 
@@ -273,7 +342,7 @@ def main():
         print("matrix=" + json.dumps(matrix))
         print("render_needed=" + ("true" if args.quality == "preview" or matrix else "false"))
     elif args.command == "frames":
-        print(",".join(str(frame) for frame, _scene in checkpoints(data)))
+        print(",".join(map(str, preview_frames(data))))
     elif args.command == "motion":
         for clip in data["motion"]:
             print(clip["id"], clip["startFrame"], clip["endFrame"] - 1, sep="\t")

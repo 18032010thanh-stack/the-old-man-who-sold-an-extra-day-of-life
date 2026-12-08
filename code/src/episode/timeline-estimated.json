@@ -1742,24 +1742,49 @@
   ],
   "motion": [
     {
+      "id": "opening-coin",
+      "startFrame": 0,
+      "endFrame": 43
+    },
+    {
+      "id": "case-opens",
+      "startFrame": 328,
+      "endFrame": 367
+    },
+    {
       "id": "watch-turn",
-      "startFrame": 471,
-      "endFrame": 505
+      "startFrame": 468,
+      "endFrame": 520
     },
     {
       "id": "box-theft",
-      "startFrame": 771,
-      "endFrame": 811
+      "startFrame": 766,
+      "endFrame": 821
+    },
+    {
+      "id": "girl-arrives",
+      "startFrame": 827,
+      "endFrame": 869
     },
     {
       "id": "life-transfer",
-      "startFrame": 1147,
-      "endFrame": 1195
+      "startFrame": 1134,
+      "endFrame": 1216
     },
     {
       "id": "return-box",
       "startFrame": 1392,
-      "endFrame": 1430
+      "endFrame": 1436
+    },
+    {
+      "id": "second-transfer",
+      "startFrame": 1422,
+      "endFrame": 1486
+    },
+    {
+      "id": "fund-coin",
+      "startFrame": 1702,
+      "endFrame": 1743
     }
   ]
 }

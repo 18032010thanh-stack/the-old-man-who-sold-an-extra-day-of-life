@@ -61,10 +61,15 @@ const scenes = sceneStarts.map((scene, index) => {
 });
 
 const motion = [
-  ['watch-turn', 'turns its hands', 12, 22],
-  ['box-theft', 'money box and runs', 18, 22],
-  ['life-transfer', "the girl's mother.", 25, 23],
-  ['return-box', 'returns the box', 10, 28],
+  ['opening-coin', 'In this town,', 0, 43],
+  ['case-opens', 'full of money.', 17, 22],
+  ['watch-turn', 'turns its hands', 15, 37],
+  ['box-theft', 'money box and runs', 23, 32],
+  ['girl-arrives', 'Just then,', 0, 42],
+  ['life-transfer', "the girl's mother.", 38, 44],
+  ['return-box', 'returns the box', 10, 34],
+  ['second-transfer', 'willingly gives', 10, 54],
+  ['fund-coin', 'has started a fund', 14, 27],
 ].map(([id, cue, before, after]) => {
   const center = phraseFrame(cue);
   return {id, startFrame: center - before, endFrame: center + after};

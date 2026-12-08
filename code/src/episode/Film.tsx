@@ -1,51 +1,17 @@
 import {ThreeCanvas} from '@remotion/three';
 import {useThree} from '@react-three/fiber';
 import {AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig} from 'remotion';
-import {Vector3} from 'three';
-import {Character, CHARACTER_LAYER, handPoint, type ActName, type PersonP} from '../engine/chars/rig';
+import {Color, Vector3} from 'three';
+import {Character, CHARACTER_LAYER, handPoint, setCharTint, type ActName, type PersonP} from '../engine/chars/rig';
 import {CashBox, Coin, FundMarker, GiftLight, SalesTable, Suitcase, Watch} from './Props';
 import {Sets} from './Sets';
 import timeline from './timeline-estimated.json';
 
-type Point = [number, number, number];
+import {direction, ease, frameFor, mix, unit, type Point} from './Direction';
+
 const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
-const unit = (value: number) => Math.max(0, Math.min(1, value));
-const ease = (value: number) => { const t = unit(value); return t * t * (3 - 2 * t); };
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-const mix = (a: Point, b: Point, t: number): Point =>
-  [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
-
-type Shot = {
-  place: 'square' | 'hospital' | 'courtyard';
-  view: [Point, Point];
-  target: Point;
-};
-
-const shots: Record<string, Shot> = {
-  offer: {place: 'square', view: [[.37, 1.64, 4.98], [.12, 1.46, 4.13]], target: [0, 1.12, .05]},
-  terms: {place: 'square', view: [[-.34, 1.59, 4.36], [-.11, 1.5, 4.05]], target: [.02, 1.12, .05]},
-  suitcase: {place: 'square', view: [[.51, 1.5, 4.62], [.36, 1.56, 4.08]], target: [.08, 1.1, .08]},
-  watch: {place: 'square', view: [[.17, 1.44, 4.09], [.04, 1.59, 2.83]], target: [.10, 1.15, .32]},
-  queue: {place: 'square', view: [[-.25, 1.87, 6.90], [.58, 1.75, 6.23]], target: [.12, 1.00, -.16]},
-  theft: {place: 'square', view: [[-.15, 1.42, 4.45], [.61, 1.63, 4.99]], target: [.31, 1.12, .16]},
-  girl: {place: 'square', view: [[-.38, 1.36, 4.60], [-.32, 1.31, 3.55]], target: [-.25, .93, .18]},
-  arrival: {place: 'hospital', view: [[-.21, 1.62, 5.76], [.24, 1.53, 5.30]], target: [.08, 1.12, -.02]},
-  transfer: {place: 'hospital', view: [[.35, 1.59, 4.54], [.26, 1.64, 3.83]], target: [.29, 1.28, -.19]},
-  sacrifice: {place: 'hospital', view: [[-.38, 1.46, 3.45], [-.42, 1.51, 3.04]], target: [-.35, 1.29, .04]},
-  return: {place: 'hospital', view: [[.23, 1.52, 5.0], [.50, 1.50, 4.64]], target: [.08, 1.08, .04]},
-  recovery: {place: 'hospital', view: [[.41, 1.60, 3.93], [.22, 1.62, 3.68]], target: [.66, 1.30, -.19]},
-  thanks: {place: 'courtyard', view: [[-.30, 1.59, 5.47], [-.08, 1.50, 4.87]], target: [.01, 1.04, -.02]},
-  fund: {place: 'courtyard', view: [[.30, 1.57, 4.76], [.10, 1.69, 4.89]], target: [.10, 1.12, .02]},
-};
-
-function frameFor(phrase: string) {
-  const tokens = phrase.split(' ');
-  const index = timeline.words.findIndex((_, i) => tokens.every((word, j) => timeline.words[i + j]?.w === word));
-  if (index < 0) throw new Error('Missing scene cue ' + phrase);
-  return timeline.words[index].startFrame;
-}
-
 const revealCoin = frameFor('one coin,');
+const explainGift = frameFor('give that day');
 const turnWatch = frameFor('turns its hands');
 const takeBox = frameFor('snatches the');
 const runAway = frameFor('runs away.');
@@ -59,15 +25,12 @@ const watchPoint: Point = [.32, 1.12, .63];
 const patientHand: Point = [.52, 1.13, -.17];
 
 function World({frame, width, height}: {frame: number; width: number; height: number}) {
-  const scene = timeline.scenes.find(({endFrame}) => frame < endFrame) ?? timeline.scenes.at(-1)!;
-  const shot = shots[scene.id];
+  const {scene, position: camera, target, fov, place, detail} = direction(frame);
   const local = frame - scene.startFrame;
-  const progress = ease(local / (scene.endFrame - scene.startFrame - 1));
-  const camera = mix(...shot.view, progress);
   const cameraVector = new Vector3(...camera);
-  const hasHospital = shot.place === 'hospital';
-  const sunny = shot.place === 'courtyard';
-  const hospitalBed = shot.place === 'hospital';
+  const hospital = place === 'hospital';
+  const sunny = place === 'courtyard';
+
 
   const old: PersonP = {
     who: 'oldman', p: [-.56, 0, -.10], act: 'idle', expr: 'neutral',
@@ -106,25 +69,40 @@ function World({frame, width, height}: {frame: number; width: number; height: nu
   }
 
   switch (scene.id) {
-    case 'offer':
+    case 'offer': {
       table = true;
       cash = cashOnTable;
-      old.gaze = 'cam';
+      old.gaze = frame < 34 ? [-.2, .94, .43] : 'cam';
+      old.beats = [[31, 'nod'], [58, 'blink']];
       stagePerson(old, 'handOut', 'happy', [-.03, 0, -.28]);
-      coin = handPoint(old, frame, cameraVector, 'R');
+      const palm = handPoint(old, frame, cameraVector, 'R');
+      const firstCoin: Point = [-.20, .912 + .13 * Math.sin(Math.PI * unit(frame / 23)), .43];
+      coin = mix(firstCoin, [palm[0], palm[1], palm[2] + .055], ease((frame - 23) / 15));
       break;
-    case 'terms':
+    }
+    case 'terms': {
       table = true;
       cash = cashOnTable;
       stagePerson(old, 'point', 'neutral', [-.49, 0, -.24]);
-      stagePerson({...rich, who: 'shopper2', seed: 11}, 'handOut', 'surprised', [.61, 0, .02]);
+      const shopper: PersonP = {...rich, who: 'shopper2', seed: 11, gaze: [0, 1.08, .0]};
+      stagePerson(shopper, 'handOut', 'surprised', [.55, 0, .07]);
       coin = [.02, .861, .42];
+      if (frame >= explainGift - 16) {
+        const entrance = ease((frame - explainGift + 16) / 15);
+        const second: PersonP = {who: 'youngman', p: [.04, 0, -.53 - (1 - entrance) * .65], seed: 9, gaze: [.55, 1.12, .07]};
+        stagePerson(second, entrance < 1 ? 'walk' : 'handOut', 'happy', second.p, explainGift - 16);
+        const nearHand = handPoint(shopper, frame, cameraVector, 'R');
+        const farHand = handPoint(second, frame, cameraVector, 'R');
+        stream = [nearHand, farHand, unit((frame - explainGift) / 53)];
+      }
       break;
+    }
     case 'suitcase': {
       table = true;
       cash = cashOnTable;
       const step = ease(local / 34);
       stagePerson(old, 'idle', 'neutral');
+      old.beats = [[showCase + 9, 'squint']];
       if (local < 34) { rich.view = 'side'; rich.dir = -1; }
       stagePerson(rich, local < 34 ? 'walk' : 'present', 'smug', mix([1.56, 0, -.30], [.65, 0, .19], step));
       const grip = handPoint(rich, frame, cameraVector, 'R', 'hand');
@@ -139,12 +117,19 @@ function World({frame, width, height}: {frame: number; width: number; height: nu
       opening = 1.91;
       old.reach = frame < turnWatch - 10 ? [.02, .95, .36] : watchPoint;
       stagePerson(old, 'reach', 'neutral', [-.49, 0, .12]);
-      stagePerson(rich, 'handOut', 'surprised', [.54, 0, .33]);
+      const wristRaised = frame >= turnWatch - 18;
+      rich.reach = [.34, 1.14, .57];
+      rich.swapArms = true;
+      stagePerson(rich, wristRaised ? 'reach' : 'handOut', 'surprised', [.48, 0, .33], wristRaised ? turnWatch - 23 : scene.startFrame);
+      rich.gaze = watchPoint;
+      rich.beats = [[turnWatch + 29, 'gasp']];
+      old.gaze = watchPoint;
       const hand = handPoint(old, frame, cameraVector, 'R');
       coin = mix([-.055, .99, .39], hand, ease((frame - revealCoin) / 10));
       if (frame >= turnWatch - 14) {
         coin = undefined;
-        watch = watchPoint;
+        const wrist = handPoint(rich, frame, cameraVector, 'R', 'hand');
+        watch = [.63 * watchPoint[0] + .37 * wrist[0], .64 * watchPoint[1] + .36 * wrist[1], wrist[2] + .045];
         dial = ease((frame - turnWatch + 2) / 32) * 2 * Math.PI;
       }
       break;
@@ -177,6 +162,7 @@ function World({frame, width, height}: {frame: number; width: number; height: nu
     case 'girl': {
       const entrance = ease(local / 24);
       old.gaze = [.02, .85, .36];
+      old.beats = [[scene.startFrame + 30, 'lean'], [scene.endFrame - 24, 'nod']];
       child.gaze = [-.59, 1.32, .12];
       if (local < 24) { child.view = 'side'; child.dir = -1; child.pace = 1.5; }
       stagePerson(old, 'bow', 'worried', [-.60, 0, .04]);
@@ -198,6 +184,8 @@ function World({frame, width, height}: {frame: number; width: number; height: nu
       old.reach = patientHand;
       old.gaze = patientHand;
       child.gaze = [.68, 1.11, -.25];
+      mother.beats = [[gift + 49, 'gasp']];
+      child.beats = [[gift + 55, 'nod']];
       stagePerson(old, frame >= aging ? 'tired' : 'reach', frame >= aging ? 'tired' : 'worried', [-.41, 0, .05], frame >= aging ? aging : gift - 8);
       stagePerson(mother, 'handOut', frame >= gift + 51 ? 'happy' : 'tired');
       stagePerson(child, 'lookUp', 'worried', [.14, 0, .53]);
@@ -235,7 +223,8 @@ function World({frame, width, height}: {frame: number; width: number; height: nu
     case 'thanks':
       mother.sit = false;
       child.gaze = [-.57, 1.28, .02];
-      stagePerson(old, 'handOut', 'happy', [-.72, 0, .12]);
+      stagePerson(old, 'handOut', 'happy', [-.62, 0, .12]);
+      old.beats = [[scene.startFrame + 30, 'nod']];
       stagePerson(mother, 'bow', 'happy', [.59, 0, -.11]);
       stagePerson(child, 'handOut', 'happy', [.16, 0, .45]);
       break;
@@ -246,32 +235,44 @@ function World({frame, width, height}: {frame: number; width: number; height: nu
       stagePerson(rich, 'present', 'happy', [.40, 0, -.23]);
       stagePerson(nurse, 'handOut', 'happy', [-.62, 0, -.08]);
       const hand = handPoint(nurse, frame, cameraVector, 'R');
-      coin = mix(hand, [.28, 1.013, .29], ease((local - 36) / 19));
+      const deposit = ease((local - 26) / 20);
+      coin = mix([hand[0], hand[1], hand[2] + .035], [.29, 1.021, .31], deposit);
+      coin[1] += .09 * Math.sin(Math.PI * deposit);
       stagePerson({...mother, sit: false}, 'idle', 'happy', [.99, 0, -.82]);
       break;
     }
   }
 
-  const sky = sunny ? '#b9d6cf' : hasHospital ? '#c0d3cc' : '#e5b890';
-  const warmLight = sunny ? '#ffe0a8' : hasHospital ? '#fdf1d4' : '#ffcf99';
+  const tension = scene.id === 'queue' || scene.id === 'theft';
+  const warmth = sunny ? '#ffd79e' : hospital ? '#e7fbff' : tension ? '#e4bf99' : '#ffd4a7';
+  const sky = sunny ? '#b5dacc' : hospital ? '#6b8388' : tension ? '#a1999f' : '#dfb18c';
+  const tint = sunny ? '#fff2df' : hospital ? '#ebf1fa' : tension ? '#eeefff' : '#fff6e8';
   const whitening = ease((frame - aging) / 8);
+  const lightAt: Point = hospital ? [-3.8, 3.8, -.40] : sunny ? [2.8, 5.4, -.8] : [-3.8, 5.8, 4.0];
+  const glow = stream ? Math.sin(stream[2] * Math.PI) : 0;
+  const shadowSize = width >= 1000 ? 1536 : 1024;
 
-  return <ThreeCanvas width={width} height={height}
+  return <ThreeCanvas width={width} height={height} shadows
     gl={{antialias: true}}
-    camera={{position: camera, fov: 34, near: .1, far: 52}}
+    camera={{position: camera, fov, near: .1, far: 52}}
     onCreated={({gl}) => { gl.setClearAlpha(1); }}>
-    <Camera position={camera} target={shot.target} />
+    <Camera position={camera} target={target} fov={fov} tint={tint} />
     <color attach="background" args={[sky]} />
-    {!hospitalBed && <fog attach="fog" args={[sky, 7, 22]} />}
-    <hemisphereLight args={['#fff5dc', '#847a80', 1.68]} />
-    <directionalLight position={[-3.2, 5, 4.2]} color={warmLight} intensity={2.55} />
-    <directionalLight position={[3.8, 3.8, -3.5]} color="#bbdfeb" intensity={1.01} />
-    <Sets place={shot.place} />
+    {!hospital && <fog attach="fog" args={[sky, 6, 19]} />}
+    <hemisphereLight args={[hospital ? '#daeffa' : '#fff2d7', '#6d555e', hospital ? 1.02 : 1.32]} />
+    <directionalLight position={lightAt} color={warmth} intensity={hospital ? 2.7 : 2.85} castShadow
+      shadow-mapSize-width={shadowSize} shadow-mapSize-height={shadowSize}
+      shadow-camera-left={-5} shadow-camera-right={5}
+      shadow-camera-top={5} shadow-camera-bottom={-5}
+      shadow-bias={-.0004} shadow-normalBias={.018} />
+    <directionalLight position={[3.8, 3.8, -3.5]} color={hospital ? '#acc7ff' : '#b6dfed'} intensity={.78} />
+    {stream && <pointLight position={stream[1]} color="#ffcf73" intensity={glow * 2.1} distance={2.1} />}
+    <Sets place={place} />
     {table && <SalesTable />}
     {cash && <CashBox p={cash} />}
     {coin && <Coin p={coin} spin={frame * .038} />}
     {suitcase && <Suitcase p={suitcase} opening={opening} />}
-    {watch && <Watch p={watch} angle={dial} scale={scene.id === 'return' ? .52 : 1} />}
+    {watch && <Watch p={watch} angle={dial} scale={scene.id === 'return' ? .53 : detail === 'watch' ? .79 : .68} />}
     {stream && <GiftLight from={stream[0]} to={stream[1]} progress={stream[2]} />}
     {scene.id === 'fund' && <FundMarker />}
     {cast.map((actor) => <group key={actor.seed}>
@@ -281,12 +282,18 @@ function World({frame, width, height}: {frame: number; width: number; height: nu
   </ThreeCanvas>;
 }
 
-function Camera({position, target}: {position: Point; target: Point}) {
+function Camera({position, target, fov, tint}: {position: Point; target: Point; fov: number; tint: string}) {
   const camera = useThree((state) => state.camera);
   camera.layers.enable(CHARACTER_LAYER);
   camera.position.set(...position);
   camera.lookAt(...target);
+  if ('fov' in camera) {
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
   camera.updateMatrixWorld();
+  const color = new Color(tint).lerp(new Color('#ffffff'), .46);
+  setCharTint(color);
   return null;
 }
 
@@ -303,8 +310,8 @@ function Word({frame, width}: {frame: number; width: number}) {
   const scale = width / 1080;
   const pop = interpolate(frame - active.startFrame, [0, 2, 5], [.94, 1.035, 1], clamp);
   return <div style={{
-    position: 'absolute', left: 0, right: 0, top: '74%', textAlign: 'center',
-    fontFamily: 'DejaVu Sans, Arial, sans-serif', fontSize: (active.w.length > 15 ? 70 : 91) * scale,
+    position: 'absolute', left: 0, right: 0, top: direction(frame).captionY + '%', textAlign: 'center',
+    fontFamily: 'DejaVu Sans, Arial, sans-serif', fontSize: (active.w.length > 12 ? 70 : 83) * scale,
     fontWeight: 800, letterSpacing: -1.9 * scale, whiteSpace: 'nowrap',
     color: '#fff3d2', WebkitTextStroke: (10 * scale) + 'px #211b25',
     paintOrder: 'stroke fill', textShadow: '0 ' + 5 * scale + 'px ' + 5 * scale + 'px #1a1821b3',

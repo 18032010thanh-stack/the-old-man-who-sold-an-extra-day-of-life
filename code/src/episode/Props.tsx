@@ -107,9 +107,30 @@ export function Watch({p, angle, scale = 1}: {p: Point; angle: number; scale?: n
 export function GiftLight({from, to, progress}: {from: Point; to: Point; progress: number}) {
   if (progress <= 0 || progress >= 1) return null;
   const intensity = Math.sin(Math.PI * progress);
+  const travel = Math.min(1, progress / .80);
+  const arrive = Math.max(0, (progress - .74) / .26);
+  const pulse: Point = [
+    from[0] + (to[0] - from[0]) * travel,
+    from[1] + (to[1] - from[1]) * travel + Math.sin(Math.PI * travel) * .17,
+    from[2] + (to[2] - from[2]) * travel + .045,
+  ];
   return <group>
+    {travel < 1 && <group position={pulse} rotation={[.14, -.07, progress * 3]}>
+      <mesh>
+        <torusGeometry args={[.056, .010, 8, 24]} />
+        <meshBasicMaterial color="#ffe697" transparent opacity={Math.min(1, intensity * 2.2)} depthWrite={false} />
+      </mesh>
+      <mesh>
+        <sphereGeometry args={[.022, 12, 8]} />
+        <meshBasicMaterial color="#fffbe1" transparent opacity={Math.min(1, intensity * 3)} depthWrite={false} />
+      </mesh>
+    </group>}
+    {arrive > 0 && <mesh position={[to[0], to[1], to[2] + .04]} scale={1 + arrive * 3.5}>
+      <ringGeometry args={[.048, .054, 26]} />
+      <meshBasicMaterial color="#ffdc89" transparent opacity={(1 - arrive) * .60} depthWrite={false} />
+    </mesh>}
     {Array.from({length: 18}, (_, i) => {
-      const t = Math.max(0, Math.min(1, progress * 1.8 - i * .039));
+      const t = Math.max(0, Math.min(1, travel - i * .033));
       const phase = i * 2.39996 + progress * 8;
       const radii = (i % 4 + 1) * .016 * Math.sin(Math.PI * t);
       const p: Point = [

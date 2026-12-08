@@ -14,6 +14,8 @@ SAMPLE_RATE = 48000
 DURATION = TIMELINE["duration"]
 COUNT = DURATION * SAMPLE_RATE
 SCORE_RATE = 24000
+TARGET_LUFS = -14.0
+MAX_TRUE_PEAK_LINEAR = 0.76
 
 
 def ffmpeg(args, capture=False):
@@ -49,7 +51,8 @@ def make_voice(out):
             needed = boundary - target_samples
             with wave.open(str(wav), "rb") as source_audio:
                 elapsed = source_audio.getnframes() / source_audio.getframerate()
-            ratio = elapsed / (needed / SAMPLE_RATE)
+            pause = 0.09 if index < len(paragraphs) - 1 else 0.04
+            ratio = elapsed / (needed / SAMPLE_RATE - pause)
             if not 0.5 <= ratio <= 2:
                 raise ValueError(f"Unexpected timing adjustment for narration paragraph {index + 1}: {ratio:.3f}")
             fit = f"atempo={ratio:.9f},aresample={SAMPLE_RATE},apad,atrim=end_sample={needed}"
@@ -121,7 +124,7 @@ def make_score(path):
 
 
 def cue(phrase):
-    needle = phrase.split(" ")
+    needle = phrase.split()
     words = [word["w"] for word in TIMELINE["words"]]
     starts = [i for i in range(len(words)) if words[i:i + len(needle)] == needle]
     if len(starts) != 1:
@@ -129,23 +132,50 @@ def cue(phrase):
     return TIMELINE["words"][starts[0]]["s"]
 
 
+def motion(id):
+    event = next(event for event in TIMELINE["motion"] if event["id"] == id)
+    fps = TIMELINE["fps"]
+    return event["startFrame"] / fps, event["endFrame"] / fps
+
+
 def make_effects(path):
     bus = array("f", [0.0]) * (2 * DURATION * SCORE_RATE)
-    for phrase in ("one coin.", "one coin,", "returns the box"):
-        at = cue(phrase) + .33
-        place_tone(bus, at, .34, 86, .09, -.1, 15, .62)
-        place_tone(bus, at + .04, .28, 92, .04, .25, 19, .37)
-    at = cue("turns its hands")
-    for tick in range(6):
-        place_tone(bus, at + tick * .18, .10, 86, .038, .2, 35, .65)
-    at = cue("snatches the")
-    place_tone(bus, at + .28, .28, 37, .105, .15, 13, .43, -1.2)
-    for step in range(5):
-        place_tone(bus, at + .65 + step * .20, .16, 42 + step % 2, .036, .25, 19, .27, -1.6)
-    for phrase in ("transfer a day", "willingly gives"):
-        at = cue(phrase) + .16
-        for i, note in enumerate((69, 72, 76, 81)):
-            place_tone(bus, at + .13 * i, 1.0, note, .029, -.30 + .20 * i, 4.2, .08)
+    fps = TIMELINE["fps"]
+    fund = next(scene for scene in TIMELINE["scenes"] if scene["id"] == "fund")
+    coin_hits = (11 / fps, cue("one coin,") + TIMELINE["secondsPerWord"],
+                 (fund["startFrame"] + 46) / fps)
+    for at in coin_hits:
+        place_tone(bus, at, .32, 87, .083, -.1, 17, .47)
+        place_tone(bus, at + .025, .19, 96, .034, .18, 23, .33)
+
+    start, end = motion("watch-turn")
+    for tick in range(5):
+        at = start + (end - start) * tick / 5
+        place_tone(bus, at, .086, 82 + (tick % 2) * 4, .038, .19, 39, .56)
+    place_tone(bus, end - .04, .12, 91, .048, .17, 24, .28)
+
+    start, end = motion("box-theft")
+    place_tone(bus, start + (end - start) * .36, .19, 47, .093, .12, 20, .44, -.95)
+    place_tone(bus, start + (end - start) * .44, .14, 67, .050, .22, 24, .38, -.35)
+    at = max(end - .20, cue("runs away."))
+    for step in range(4):
+        place_tone(bus, at + step * .145, .12, 45 + step % 2, .047 / (1 + .32 * step),
+                   .08 + .13 * step, 24, .29, -1.4)
+
+    start, end = motion("life-transfer")
+    for i, note in enumerate((62, 69, 74, 81)):
+        at = start + (end - start) * (.27 + .10 * i)
+        place_tone(bus, at, .92, note, .032, -.27 + .18 * i, 4.9, .14)
+    at = cue("little whiter.")
+    place_tone(bus, at, .56, 86, .028, .15, 7.8, .10)
+
+    start, end = motion("return-box")
+    at = start + (end - start) * .52
+    place_tone(bus, at, .24, 49, .080, -.14, 16, .40, -.65)
+    place_tone(bus, at + .025, .20, 70, .027, -.03, 22, .23)
+    at = cue("willingly gives") + .40
+    for i, note in enumerate((65, 72, 77, 84)):
+        place_tone(bus, at + .12 * i, .88, note, .030, -.26 + .17 * i, 4.8, .11)
     write_stereo(path, bus)
 
 
@@ -157,25 +187,36 @@ def main(target):
     make_score(score)
     make_effects(effects)
     voice_lufs, _ = run_ebur(voice)
+    score_lufs, _ = run_ebur(score)
     premix = target / "premix.wav"
-    gain_voice = -16 - voice_lufs
+    gain_voice = -17.0 - voice_lufs
+    gain_score = -33.0 - score_lufs
     mix_chain = (
-        f"[0:a]highpass=f=75,volume={gain_voice:.3f}dB,pan=stereo|c0=c0|c1=c0[v];"
-        "[1:a]aresample=48000,volume=-2dB[m];"
-        "[2:a]aresample=48000,volume=-2dB[s];"
-        f"[v][m][s]amix=inputs=3:duration=first:normalize=0,atrim=end_sample={COUNT}"
+        f"[0:a]highpass=f=75,volume={gain_voice:.3f}dB,"
+        "acompressor=threshold=0.11:ratio=2.8:attack=4:release=80:detection=rms,"
+        "pan=stereo|c0=c0|c1=c0,asplit[voice][sidechain];"
+        f"[1:a]aresample=48000,volume={gain_score:.3f}dB[score];"
+        "[score][sidechain]sidechaincompress=threshold=0.038:ratio=1.6:attack=25:release=300:mix=0.5[bed];"
+        "[2:a]aresample=48000,volume=-4dB[effects];"
+        f"[voice][bed][effects]amix=inputs=3:duration=first:normalize=0,atrim=end_sample={COUNT}"
     )
     ffmpeg(["-loglevel", "error", "-i", str(voice), "-i", str(score), "-i", str(effects),
             "-filter_complex", mix_chain, "-c:a", "pcm_f32le", str(premix)])
     measured, _ = run_ebur(premix)
     final = target / "mix.wav"
-    ffmpeg(["-loglevel", "error", "-i", str(premix), "-af",
-            f"volume={-14.0 - measured:.3f}dB,aresample=192000,"
-            "alimiter=limit=0.76:level=false:latency=true,"
-            f"aresample=48000,apad,atrim=end_sample={COUNT}",
-            "-c:a", "pcm_s24le", str(final)])
+    gain = TARGET_LUFS - measured
+    for _ in range(3):
+        ffmpeg(["-loglevel", "error", "-i", str(premix), "-af",
+                f"volume={gain:.3f}dB,aresample=192000,"
+                f"alimiter=limit={MAX_TRUE_PEAK_LINEAR}:attack=4:release=55:level=false:latency=true,"
+                f"aresample=48000,apad,atrim=end_sample={COUNT}",
+                "-c:a", "pcm_s24le", str(final)])
+        lufs, peak = run_ebur(final)
+        correction = TARGET_LUFS - lufs
+        if abs(correction) <= .15:
+            break
+        gain += correction
     premix.unlink()
-    lufs, peak = run_ebur(final)
     (target / "mix-measurements.json").write_text(
         json.dumps({"integrated_lufs": lufs, "true_peak_dbtp": peak, "samples": COUNT}, indent=2) + "\n",
         encoding="utf8",

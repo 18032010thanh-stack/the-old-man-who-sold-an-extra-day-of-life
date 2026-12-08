@@ -2,7 +2,7 @@
   "name": "animated-shorts-kit",
   "private": true,
   "scripts": {
-    "gates": "node src/episode/build-timeline.mjs --check && tsc -p src/episode/tsconfig.json"
+    "gates": "node src/episode/build-timeline.mjs --check && tsc -p src/episode/tsconfig.json && tsx src/episode/check-direction.ts"
   },
   "dependencies": {
     "@react-three/fiber": "^8.18.0",
