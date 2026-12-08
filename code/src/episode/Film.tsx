@@ -20,7 +20,8 @@ const gift = frameFor('transfer a day');
 const giveBack = frameFor('willingly gives');
 const showCase = frameFor('full of money.');
 
-const cashOnTable: Point = [.29, .917, .29];
+const cashOnTable: Point = [.42, .917, .095];
+const fundBox: Point = [.29, .917, .29];
 const watchPoint: Point = [.32, 1.12, .63];
 const patientHand: Point = [.52, 1.13, -.17];
 
@@ -76,7 +77,8 @@ function World({frame, width, height}: {frame: number; width: number; height: nu
       old.beats = [[31, 'nod'], [58, 'blink']];
       stagePerson(old, 'handOut', 'happy', [-.03, 0, -.28]);
       const palm = handPoint(old, frame, cameraVector, 'R');
-      const firstCoin: Point = [-.20, .912 + .13 * Math.sin(Math.PI * unit(frame / 23)), .43];
+      const lift = frame < 11 ? .15 * (1 - unit(frame / 11) ** 2) : .045 * Math.sin(Math.PI * unit((frame - 11) / 11));
+      const firstCoin: Point = [-.20, .937 + lift, .43];
       coin = mix(firstCoin, [palm[0], palm[1], palm[2] + .055], ease((frame - 23) / 15));
       break;
     }
@@ -231,14 +233,16 @@ function World({frame, width, height}: {frame: number; width: number; height: nu
       break;
     case 'fund': {
       table = true;
-      cash = cashOnTable;
+      cash = fundBox;
       rich.gaze = [-.60, 1.34, -.10];
       stagePerson(rich, 'present', 'happy', [.40, 0, -.23]);
       stagePerson(nurse, 'handOut', 'happy', [-.62, 0, -.08]);
       const hand = handPoint(nurse, frame, cameraVector, 'R');
       const deposit = ease((local - 26) / 20);
-      coin = mix([hand[0], hand[1], hand[2] + .035], [.29, 1.021, .31], deposit);
-      coin[1] += .09 * Math.sin(Math.PI * deposit);
+      if (local < 46) {
+        coin = mix([hand[0], hand[1], hand[2] + .035], [.29, .924, .31], deposit);
+        coin[1] += .13 * Math.sin(Math.PI * deposit);
+      }
       stagePerson({...mother, sit: false}, 'idle', 'happy', [.99, 0, -.82]);
       break;
     }
@@ -270,7 +274,7 @@ function World({frame, width, height}: {frame: number; width: number; height: nu
     {stream && <pointLight position={stream[1]} color="#ffcf73" intensity={glow * 2.1} distance={2.1} />}
     <Sets place={place} />
     {table && <SalesTable />}
-    {cash && <CashBox p={cash} />}
+    {cash && <CashBox p={cash} slot={scene.id === 'fund'} />}
     {coin && <Coin p={coin} spin={frame * .038} />}
     {suitcase && <Suitcase p={suitcase} opening={opening} />}
     {watch && <Watch p={watch} angle={dial} scale={scene.id === 'return' ? .53 : detail === 'watch' ? .79 : .68} />}

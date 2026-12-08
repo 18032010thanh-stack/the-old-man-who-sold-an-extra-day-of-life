@@ -20,10 +20,11 @@ export function SalesTable() {
   </group>;
 }
 
-export function CashBox({p}: {p: Point}) {
+export function CashBox({p, slot = false}: {p: Point; slot?: boolean}) {
   return <group position={p}>
     <Box p={[0, 0, 0]} size={[.33, .13, .22]} color="#355653" />
     <Box p={[0, .071, 0]} size={[.35, .022, .234]} color="#527675" />
+    {slot && <Box p={[0, .083, .021]} size={[.158, .003, .021]} color="#142b28" />}
     <Box p={[0, -.005, .116]} size={[.056, .055, .011]} color={brass} metal={.3} />
     <Box p={[0, -.002, .122]} size={[.012, .024, .005]} color="#333035" />
     {[-.141, .141].map((x) => <Box key={x} p={[x, .086, 0]} size={[.031, .015, .237]} color={brass} metal={.3} />)}
